@@ -138,8 +138,24 @@ jobs:
             --team-id "$TEAM_ID" \
             --password "$APPLE_PASSWORD"
 
+      - name: Download esptool
+        run: npm run fetch-esptool
+
       - name: Build Tauri App
         run: npx tauri build
+
+      - name: Check bundled esptool runs
+        if: runner.os == 'macOS'
+        run: src-tauri/target/release/bundle/macos/*.app/Contents/MacOS/npg-esptool version
+
+      - name: Check bundled esptool runs
+        if: runner.os == 'Linux'
+        run: src-tauri/binaries/npg-esptool-x86_64-unknown-linux-gnu version
+
+      - name: Check bundled esptool runs
+        if: runner.os == 'Windows'
+        shell: bash
+        run: src-tauri/binaries/npg-esptool-x86_64-pc-windows-msvc.exe version
 
       - name: Extract .app from .dmg
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
@@ -165,6 +181,12 @@ jobs:
             SignedApp/*.app
 
           codesign --verify --deep --strict --verbose=2 SignedApp/*.app
+
+      - name: Check signed esptool runs
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        run: |
+          codesign -dv --verbose=2 SignedApp/*.app/Contents/MacOS/npg-esptool
+          SignedApp/*.app/Contents/MacOS/npg-esptool version
 
       - name: Verify SignedApp directory contents
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
