@@ -10,6 +10,7 @@ const BUILDS = {
   'x86_64-pc-windows-msvc': { name: 'windows-amd64', ext: 'zip', sha256: '2b4a73c45db27426685896f64ce3e557f63a64f43cc100cb65c0cc3486af96d3' },
   'x86_64-unknown-linux-gnu': { name: 'linux-amd64', ext: 'tar.gz', sha256: 'e9cc641f8e4a0b644b52836d7a6b59f3c6d3261213c5ccc41f8f3c3035d06aa4' },
   'aarch64-apple-darwin': { name: 'macos-arm64', ext: 'tar.gz', sha256: 'f63f7203d88cfe4c17aea34d6cf82769458ce204e49a05816c6384c2d299e6ca' },
+  'x86_64-apple-darwin': { name: 'macos-amd64', ext: 'tar.gz', sha256: 'f8ec4fcaf7d79845a0e8ad60b24be9f584d8fe03f341b5ad4ec0df0ec855e670' },
 };
 
 const triple = execSync('rustc -vV').toString().match(/host: (\S+)/)[1];
