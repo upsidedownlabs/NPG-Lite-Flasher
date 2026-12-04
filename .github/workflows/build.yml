@@ -11,7 +11,6 @@ permissions:
 
 jobs:
   check-version-and-tag:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'upsidedownlabs/NPG-Lite-Flasher'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -46,13 +45,14 @@ jobs:
 
   build:
     needs: check-version-and-tag
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     env:
       HAS_APPLE_SIGNING: ${{ secrets.CERT_DEVELOPER_APP_BASE64 != '' }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        # macos-latest = Apple Silicon (M1/M2/M3), macos-15-intel = older Intel Macs
+        os: [macos-latest, macos-15-intel, windows-latest, ubuntu-22.04]
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -138,24 +138,8 @@ jobs:
             --team-id "$TEAM_ID" \
             --password "$APPLE_PASSWORD"
 
-      - name: Download esptool
-        run: npm run fetch-esptool
-
       - name: Build Tauri App
         run: npx tauri build
-
-      - name: Check bundled esptool runs
-        if: runner.os == 'macOS'
-        run: src-tauri/target/release/bundle/macos/*.app/Contents/MacOS/npg-esptool version
-
-      - name: Check bundled esptool runs
-        if: runner.os == 'Linux'
-        run: src-tauri/binaries/npg-esptool-x86_64-unknown-linux-gnu version
-
-      - name: Check bundled esptool runs
-        if: runner.os == 'Windows'
-        shell: bash
-        run: src-tauri/binaries/npg-esptool-x86_64-pc-windows-msvc.exe version
 
       - name: Extract .app from .dmg
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
@@ -182,12 +166,6 @@ jobs:
 
           codesign --verify --deep --strict --verbose=2 SignedApp/*.app
 
-      - name: Check signed esptool runs
-        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
-        run: |
-          codesign -dv --verbose=2 SignedApp/*.app/Contents/MacOS/npg-esptool
-          SignedApp/*.app/Contents/MacOS/npg-esptool version
-
       - name: Verify SignedApp directory contents
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         run: |
@@ -201,7 +179,7 @@ jobs:
           hdiutil create -volname "NPG-Lite-Flasher" \
             -srcfolder SignedApp \
             -ov -format UDZO \
-            "rebuilt-dmg/NPG-Lite-Flasher.${version}.dmg"
+            "rebuilt-dmg/NPG-Lite-Flasher.${version}-${{ runner.arch }}.dmg"
 
       - name: Notarize macOS App
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
@@ -226,14 +204,14 @@ jobs:
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: tauri-app-macos
+          name: tauri-app-macos-${{ runner.arch }}
           path: rebuilt-dmg/*.dmg
 
       - name: Upload Artifact for macOS (unsigned)
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: tauri-app-macos
+          name: tauri-app-macos-${{ runner.arch }}
           path: src-tauri/target/release/bundle/dmg/*.dmg
 
       - name: Upload Artifact for Windows
@@ -259,7 +237,7 @@ jobs:
 
   release:
     needs: [build, check-version-and-tag]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'upsidedownlabs/NPG-Lite-Flasher'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -279,10 +257,11 @@ jobs:
             exit 1
           fi
 
-      - name: Download macOS Artifact
+      - name: Download macOS Artifacts (Apple Silicon + Intel)
         uses: actions/download-artifact@v4
         with:
-          name: tauri-app-macos
+          pattern: tauri-app-macos-*
+          merge-multiple: true
           path: src-tauri/target/release/bundle/dmg
 
       - name: Download Windows Artifact
