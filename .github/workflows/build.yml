@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# A new push cancels the older run on the same branch (frees macOS runner slots)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check-version-and-tag:
     runs-on: ubuntu-latest
@@ -142,11 +147,20 @@ jobs:
         run: npm run fetch-esptool
 
       - name: Build Tauri App
-        run: npx tauri build
-
-      - name: Check bundled esptool runs
-        if: runner.os == 'macOS'
-        run: src-tauri/target/release/bundle/macos/*.app/Contents/MacOS/npg-esptool version
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # DMG creation (hdiutil) is flaky on GitHub macOS runners; retry up to 3 times
+            for i in 1 2 3; do
+              npx tauri build --verbose && exit 0
+              echo "DMG bundling failed (attempt $i), retrying..."
+              sudo pkill -9 XProtect || true
+              sleep 15
+            done
+            exit 1
+          else
+            npx tauri build
+          fi
 
       - name: Check bundled esptool runs
         if: runner.os == 'Linux'
@@ -157,17 +171,24 @@ jobs:
         shell: bash
         run: src-tauri/binaries/npg-esptool-x86_64-pc-windows-msvc.exe version
 
-      - name: Extract .app from .dmg
-        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+      # esptool for macOS is a PyInstaller program signed by Espressif (Team ID QWXF6GB4AV)
+      # with hardened runtime. At start it unpacks a Python library that carries Espressif's
+      # signature, so the esptool executable MUST keep Espressif's original signature,
+      # otherwise macOS refuses to load Python ("different Team IDs").
+      # So: copy the untouched esptool back into the .app and never re-sign it (no --deep).
+      - name: Prepare .app with Espressif-signed esptool
+        if: runner.os == 'macOS'
         run: |
-          dmg_path=$(find src-tauri/target/release/bundle/dmg -name "*.dmg" | head -n 1)
-          echo "Mounting $dmg_path"
-          hdiutil attach "$dmg_path" -mountpoint /Volumes/MyApp
-          mkdir -p SignedApp
-          cp -R /Volumes/MyApp/*.app ./SignedApp
-          hdiutil detach /Volumes/MyApp
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          rm -rf SignedApp && mkdir -p SignedApp
+          cp -R src-tauri/target/release/bundle/macos/*.app SignedApp/
+          app=$(ls -d SignedApp/*.app)
+          cp "src-tauri/binaries/npg-esptool-$triple" "$app/Contents/MacOS/npg-esptool"
+          chmod +x "$app/Contents/MacOS/npg-esptool"
+          codesign -dv --verbose=2 "$app/Contents/MacOS/npg-esptool" 2>&1 | tee esptool-sig.txt
+          grep -q "TeamIdentifier=QWXF6GB4AV" esptool-sig.txt || { echo "esptool lost Espressif's signature"; exit 1; }
 
-      - name: Sign .app bundle
+      - name: Sign .app bundle (Developer ID)
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         env:
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
@@ -175,33 +196,41 @@ jobs:
           security unlock-keychain -p "" build.keychain-db
           security list-keychains -d user -s build.keychain-db login.keychain-db
 
-          codesign --deep --force --verbose --options runtime \
+          # No --deep: keeps esptool's own Espressif signature intact
+          codesign --force --timestamp --verbose --options runtime \
             --sign "${MACOS_SIGN_IDENTITY}" \
             --keychain build.keychain-db \
             SignedApp/*.app
 
-          codesign --verify --deep --strict --verbose=2 SignedApp/*.app
-
-      - name: Check signed esptool runs
-        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+      - name: Sign .app bundle (ad-hoc, no Apple secrets)
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true'
         run: |
-          codesign -dv --verbose=2 SignedApp/*.app/Contents/MacOS/npg-esptool
+          # No --deep: keeps esptool's own Espressif signature intact
+          codesign --force --sign - SignedApp/*.app
+
+      - name: Verify app and esptool signatures
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --strict --verbose=2 SignedApp/*.app
+          codesign -dv --verbose=2 SignedApp/*.app/Contents/MacOS/npg-esptool 2>&1 | tee esptool-sig.txt
+          grep -q "TeamIdentifier=QWXF6GB4AV" esptool-sig.txt || { echo "esptool was re-signed, it will fail on real Macs"; exit 1; }
           SignedApp/*.app/Contents/MacOS/npg-esptool version
 
-      - name: Verify SignedApp directory contents
-        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
-        run: |
-          ls -l SignedApp
-
-      - name: Rebuild .dmg with signed .app and versioned name
-        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+      - name: Build .dmg with versioned, per-arch name
+        if: runner.os == 'macOS'
         run: |
           version="$(jq -r '.version' package.json)"
-          mkdir -p rebuilt-dmg
-          hdiutil create -volname "NPG-Lite-Flasher" \
-            -srcfolder SignedApp \
-            -ov -format UDZO \
-            "rebuilt-dmg/NPG-Lite-Flasher.${version}-${{ runner.arch }}.dmg"
+          rm -rf rebuilt-dmg && mkdir -p rebuilt-dmg
+          for i in 1 2 3; do
+            hdiutil create -volname "NPG-Lite-Flasher" \
+              -srcfolder SignedApp \
+              -ov -format UDZO \
+              "rebuilt-dmg/NPG-Lite-Flasher.${version}-${{ runner.arch }}.dmg" && break
+            echo "hdiutil failed (attempt $i), retrying..."
+            sudo pkill -9 XProtect || true
+            sleep 10
+          done
+          ls -l rebuilt-dmg/*.dmg
 
       - name: Notarize macOS App
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
@@ -222,19 +251,12 @@ jobs:
           dmg_path=$(find rebuilt-dmg -name "*.dmg" | head -n 1)
           xcrun stapler staple "$dmg_path"
 
-      - name: Upload Artifact for macOS (signed)
-        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+      - name: Upload Artifact for macOS
+        if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
           name: tauri-app-macos-${{ runner.arch }}
           path: rebuilt-dmg/*.dmg
-
-      - name: Upload Artifact for macOS (unsigned)
-        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-app-macos-${{ runner.arch }}
-          path: src-tauri/target/release/bundle/dmg/*.dmg
 
       - name: Upload Artifact for Windows
         if: runner.os == 'Windows'
@@ -256,6 +278,13 @@ jobs:
         with:
           name: tauri-app-linux-rpm
           path: src-tauri/target/release/bundle/rpm/*.rpm
+
+      - name: Upload Artifact for Linux (AppImage)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-app-linux-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
 
   release:
     needs: [build, check-version-and-tag]
