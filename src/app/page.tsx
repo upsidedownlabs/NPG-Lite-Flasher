@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { core } from "@tauri-apps/api";
 import { listen } from "@tauri-apps/api/event";
-import { AlertCircle, CheckCircle, Cpu, Wifi, Bluetooth, Usb, ArrowRight, RefreshCw, X, Plus, Upload, Trash2, Download, Github } from "lucide-react";
+import { AlertCircle, CheckCircle, Cpu, Wifi, Bluetooth, Usb, ArrowRight, RefreshCw, X, Plus, Upload, Trash2, Download, Github, ChevronDown } from "lucide-react";
 type FirmwareFile = [string, string]; // [name, url]
 import Link from "next/link";
 import { open } from '@tauri-apps/plugin-shell';
@@ -66,6 +66,9 @@ const describeChordsSync = (result: ChordsSyncResult): string => {
 export default function Home() {
   const [ports, setPorts] = useState<string[]>([]);
   const [selectedPort, setSelectedPort] = useState('');
+  // In-app replacement for window.confirm/alert: those are silently ignored by
+  // the macOS webview (confirm() returns false), which broke deleting firmware.
+  const [dialog, setDialog] = useState<{ message: string; onConfirm?: () => void } | null>(null);
   const [output, setOutput] = useState('');
   const outputRef = useRef(output); // latest output, read by the async Chords check
   outputRef.current = output;
@@ -297,7 +300,7 @@ export default function Home() {
 
   const handleFileUpload = async () => {
     if (!selectedFile || !newFirmwareName) {
-      alert("Please select a file and enter a name");
+      setDialog({ message: "Please select a file and enter a name" });
       return;
     }
     const arrayBuffer = await selectedFile.arrayBuffer();
@@ -333,18 +336,21 @@ export default function Home() {
     }
   };
 
-  const handleDeleteFirmware = async (filename: string) => {
-    if (!confirm(`Are you sure you want to delete ${filename}?`)) {
-      return;
-    }
+  const handleDeleteFirmware = (filename: string) => {
+    setDialog({
+      message: `Are you sure you want to delete ${filename}?`,
+      onConfirm: () => deleteFirmware(filename),
+    });
+  };
 
+  const deleteFirmware = async (filename: string) => {
     try {
       await core.invoke<void>("delete_custom_firmware", { filename });
       await loadCustomFirmwares();
       setDownloadedFirmwares(prev => prev.filter(fw => fw !== filename));
     } catch (err) {
       console.error("Error deleting firmware:", err);
-      alert(`Failed to delete firmware: ${err}`);
+      setDialog({ message: `Failed to delete firmware: ${err}` });
     }
   };
 
@@ -669,18 +675,21 @@ export default function Home() {
                         Select Serial Port
                       </label>
                       <div className="flex">
-                        <select
-                          onChange={e => {
-                            setSelectedPort(e.target.value);
-                            setIsFlashed(false);
-                          }}
-                          value={selectedPort}
-                          className="flex-grow border border-gray-300 dark:border-gray-600 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-black-900 dark:text-black"
-                          disabled={isFlashing}
-                        >
-                          <option value="">-- Select Port --</option>
-                          {ports.map((p) => <option key={p} value={p}>{p}</option>)}
-                        </select>
+                        <div className="relative flex-grow">
+                          <select
+                            onChange={e => {
+                              setSelectedPort(e.target.value);
+                              setIsFlashed(false);
+                            }}
+                            value={selectedPort}
+                            className="border border-gray-300 dark:border-gray-600 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-black-900 dark:text-black appearance-none w-full pr-8"
+                            disabled={isFlashing}
+                          >
+                            <option value="">-- Select Port --</option>
+                            {ports.map((p) => <option key={p} value={p}>{p}</option>)}
+                          </select>
+                          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 dark:text-gray-300" />
+                        </div>
                         <button
                           onClick={refreshPorts}
                           className="bg-gray-100 dark:bg-gray-700 border border-l-0 border-gray-300 dark:border-gray-600 rounded-r-md px-3 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
@@ -817,17 +826,20 @@ export default function Home() {
                     Select Serial Port
                   </label>
                   <div className="flex">
-                    <select
-                      onChange={e => {
-                        setSelectedPort(e.target.value);
-                        setIsFlashed(false);
-                      }} value={selectedPort}
-                      className="flex-grow border border-gray-300 dark:border-gray-600 rounded-l-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-black-900 dark:text-black"
-                      disabled={isFlashing}
-                    >
-                      <option value="">-- Select Port --</option>
-                      {ports.map((p) => <option key={p} value={p}>{p}</option>)}
-                    </select>
+                    <div className="relative flex-grow">
+                      <select
+                        onChange={e => {
+                          setSelectedPort(e.target.value);
+                          setIsFlashed(false);
+                        }} value={selectedPort}
+                        className="border border-gray-300 dark:border-gray-600 rounded-l-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-black-900 dark:text-black appearance-none w-full pr-8"
+                        disabled={isFlashing}
+                      >
+                        <option value="">-- Select Port --</option>
+                        {ports.map((p) => <option key={p} value={p}>{p}</option>)}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 dark:text-gray-300" />
+                    </div>
                     <button
                       onClick={refreshPorts}
                       className="bg-gray-100 dark:bg-gray-700 border border-l-0 border-gray-300 dark:border-gray-600 rounded-r-md px-3 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
@@ -958,6 +970,34 @@ export default function Home() {
                     })}
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {dialog && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60]">
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-sm w-full border border-gray-200 dark:border-gray-700 p-6">
+              <p className="text-gray-900 dark:text-white break-words">{dialog.message}</p>
+              <div className="flex justify-end space-x-3 mt-6">
+                {dialog.onConfirm && (
+                  <button
+                    onClick={() => setDialog(null)}
+                    className="px-4 py-2 border cursor-pointer border-gray-300 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    const onConfirm = dialog.onConfirm;
+                    setDialog(null);
+                    onConfirm?.();
+                  }}
+                  className={`px-4 py-2 rounded-md text-white cursor-pointer transition-colors ${dialog.onConfirm ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+                >
+                  {dialog.onConfirm ? 'Delete' : 'OK'}
+                </button>
               </div>
             </div>
           </div>

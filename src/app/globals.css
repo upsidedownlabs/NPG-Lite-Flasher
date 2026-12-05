@@ -5,6 +5,55 @@
   --foreground: #171717;
 }
 
+/* Pin Tailwind's palette to plain sRGB hex values.
+   Tailwind v4 otherwise emits wide-gamut lab() colours: macOS (WKWebView on a
+   P3 display) renders them more saturated than Linux (WebKitGTK), which clamps
+   them to sRGB, so blues/pinks/purples looked different per OS. These hex
+   values are exactly what Linux already shows. Add a shade here before using
+   a new one in page.tsx. */
+@theme {
+  --color-blue-50:#eff6ff;
+  --color-blue-100:#dbeafe;
+  --color-blue-200:#bedbff;
+  --color-blue-400:#54a2ff;
+  --color-blue-500:#3080ff;
+  --color-blue-600:#155dfc;
+  --color-blue-700:#1447e6;
+  --color-blue-800:#193cb8;
+  --color-blue-900:#1c398e;
+  --color-gray-50:#f9fafb;
+  --color-gray-100:#f3f4f6;
+  --color-gray-200:#e5e7eb;
+  --color-gray-300:#d1d5dc;
+  --color-gray-400:#99a1af;
+  --color-gray-500:#6a7282;
+  --color-gray-600:#4a5565;
+  --color-gray-700:#364153;
+  --color-gray-800:#1e2939;
+  --color-gray-900:#101828;
+  --color-green-50:#f0fdf4;
+  --color-green-100:#dcfce7;
+  --color-green-200:#b9f8cf;
+  --color-green-300:#7bf1a8;
+  --color-green-400:#05df72;
+  --color-green-500:#00c758;
+  --color-green-600:#00a544;
+  --color-green-700:#008138;
+  --color-green-800:#016630;
+  --color-green-900:#0d542b;
+  --color-pink-500:#f6339a;
+  --color-purple-500:#ac4bff;
+  --color-red-50:#fef2f2;
+  --color-red-200:#ffcaca;
+  --color-red-300:#ffa3a3;
+  --color-red-400:#ff6568;
+  --color-red-500:#fb2c36;
+  --color-red-600:#e40014;
+  --color-red-700:#bf000f;
+  --color-red-800:#9f0712;
+  --color-red-900:#82181a;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
