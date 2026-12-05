@@ -73,3 +73,20 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Scrollbar for the custom firmware list. Styling it makes it a real 6px
+   scrollbar beside the cards on every OS, instead of Linux's overlay
+   scrollbar drawn on top of them (or a wide classic one on Windows). */
+.firmware-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.firmware-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.firmware-scroll::-webkit-scrollbar-thumb {
+  background: #4a5565;
+  border-radius: 3px;
+}
+.firmware-scroll::-webkit-scrollbar-thumb:hover {
+  background: #6a7282;
+}

@@ -100,39 +100,44 @@ export default function Home() {
   const contentRef = useRef<HTMLDivElement>(null);
 
   // Size the window to the page instead of a fixed height, so the whole UI is
-  // visible on every OS. We can't just request "content height": macOS counts
-  // its title bar differently (the page area came out ~28px short and
-  // scrolled). So compare the space the page really has (the viewport) with
-  // what it needs, and grow/shrink the window by the difference until they
-  // match. Re-runs when the content changes (e.g. custom firmwares added).
-  // Capped to the screen: if ever taller than that, the page scrolls normally.
+  // visible on every OS. The size we request isn't always the space the page
+  // gets: macOS counts its title bar inside it (the page came out ~28px short
+  // and scrolled). So request the content height, see what viewport we really
+  // got, learn that per-OS offset, and correct once. Re-runs when the content
+  // changes (e.g. custom firmwares added). Capped to the screen: if ever
+  // taller than that, the page scrolls normally.
   useEffect(() => {
     const el = contentRef.current;
     if (!el || !('__TAURI_INTERNALS__' in window)) return;
     const appWindow = getCurrentWindow();
     const viewportHeight = () => document.documentElement.clientHeight;
-    // Resolve once the webview has actually resized (or after a short timeout).
-    const viewportChange = (before: number) => new Promise<void>(resolve => {
-      const done = () => { clearTimeout(timer); window.removeEventListener('resize', onResize); resolve(); };
-      const onResize = () => { if (viewportHeight() !== before) done(); };
-      const timer = setTimeout(done, 500);
-      window.addEventListener('resize', onResize);
+    // Resolve once the viewport has changed from `before` and settled, or after 1s.
+    const settled = (before: number) => new Promise<void>(resolve => {
+      const start = performance.now();
+      const check = () => {
+        if (viewportHeight() !== before || performance.now() - start > 1000) {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        } else {
+          requestAnimationFrame(check);
+        }
+      };
+      check();
     });
+    let offset = 0; // requested height minus the viewport height we actually get
     let running = false;
     let again = false;
     const fit = async () => {
       if (running) { again = true; return; }
       running = true;
       try {
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt < 3; attempt++) {
           const needed = Math.min(Math.ceil(el.getBoundingClientRect().height), window.screen.availHeight - 80);
           const before = viewportHeight();
-          const missing = needed - before;
-          if (missing === 0) break;
-          const scale = await appWindow.scaleFactor();
-          const inner = (await appWindow.innerSize()).toLogical(scale);
-          await appWindow.setSize(new LogicalSize(WINDOW_WIDTH, Math.round(inner.height + missing)));
-          await viewportChange(before);
+          if (needed === before) break;
+          const requested = needed + offset;
+          await appWindow.setSize(new LogicalSize(WINDOW_WIDTH, requested));
+          await settled(before);
+          offset = requested - viewportHeight();
         }
       } catch (err) {
         console.error('Window resize failed:', err);
@@ -538,7 +543,10 @@ export default function Home() {
             <>
               <div className="border-t border-gray-300 dark:border-gray-600 my-4"></div>
               <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4">Custom Firmwares</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Fixed-height rows; after two rows (6 firmwares) the list scrolls
+                  inside instead of growing the page/window. p-1/-m-1 keeps the
+                  selected card's ring from being clipped by the scroll box. */}
+              <div className={`grid grid-cols-1 md:grid-cols-3 gap-4 auto-rows-[88px] p-1 -m-1 ${customFirmwares.length > 6 ? 'max-h-[200px] overflow-y-auto pr-3 firmware-scroll' : ''}`}>
                 {customFirmwares.map((fw) => (
                   <div
                     key={fw}
@@ -549,11 +557,12 @@ export default function Home() {
                   >
                     <div className="flex justify-between items-center">
                       <div
-                        className="flex items-center w-full text-gray-900 dark:text-white"
+                        className="flex items-center w-full min-w-0 text-gray-900 dark:text-white"
                         onClick={() => handleFirmwareTypeChange(fw)}
+                        title={fw.slice(0, -4)}
                       >
-                        <Cpu className="mr-2" />
-                        <span className="font-medium">{fw.slice(0, -4)}</span>
+                        <Cpu className="mr-2 flex-shrink-0" />
+                        <span className="font-medium truncate">{fw.slice(0, -4)}</span>
                       </div>
                       <button
                         onClick={(e) => {
@@ -561,7 +570,7 @@ export default function Home() {
                           handleDeleteFirmware(fw);
                           setIsFlashed(false);
                         }}
-                        className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1 transition-colors"
+                        className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-1 ml-2 flex-shrink-0 transition-colors"
                         title="Delete firmware"
                       >
                         <Trash2 size={16} />
@@ -1001,20 +1010,20 @@ export default function Home() {
                             }`}
                           onClick={() => !isDownloading && !isDownloaded && handleGithubFirmwareSelect(url, name)}
                         >
-                          <div className="flex items-center">
+                          <div className="flex items-center flex-1 min-w-0" title={name || 'Default Name'}>
                             {isDownloading ? (
-                              <RefreshCw className="h-5 w-5 mr-2 text-blue-600 dark:text-blue-400 animate-spin" />
+                              <RefreshCw className="h-5 w-5 mr-2 flex-shrink-0 text-blue-600 dark:text-blue-400 animate-spin" />
                             ) : isDownloaded ? (
-                              <CheckCircle className="h-5 w-5 mr-2 text-green-600 dark:text-green-400" />
+                              <CheckCircle className="h-5 w-5 mr-2 flex-shrink-0 text-green-600 dark:text-green-400" />
                             ) : (
-                              <Download className="h-5 w-5 mr-2 text-blue-600 dark:text-blue-400" />
+                              <Download className="h-5 w-5 mr-2 flex-shrink-0 text-blue-600 dark:text-blue-400" />
                             )}
                             <span className="text-gray-900 dark:text-white truncate">{name || 'Default Name'}</span>
                           </div>
                           {isDownloading ? (
-                            <span className="text-sm text-blue-600 dark:text-blue-400">Downloading...</span>
+                            <span className="text-sm ml-2 flex-shrink-0 whitespace-nowrap text-blue-600 dark:text-blue-400">Downloading...</span>
                           ) : isDownloaded ? (
-                            <span className="text-sm text-green-600 dark:text-green-400">Downloaded</span>
+                            <span className="text-sm ml-2 flex-shrink-0 whitespace-nowrap text-green-600 dark:text-green-400">Downloaded</span>
                           ) : (
                             <ArrowRight className="h-5 w-5 text-gray-400 dark:text-gray-500 flex-shrink-0 ml-2" />
                           )}
