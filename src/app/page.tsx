@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { core } from "@tauri-apps/api";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { AlertCircle, CheckCircle, Cpu, Wifi, Bluetooth, Usb, ArrowRight, RefreshCw, X, Plus, Upload, Trash2, Download, Github } from "lucide-react";
 type FirmwareFile = [string, string]; // [name, url]
 import Link from "next/link";
@@ -14,6 +15,8 @@ const CHORDS_FILES: Record<string, string> = {
   Serial: "Chords-NPG-LITE-Serial-ESP32C6.merged.bin",
   WiFi: "Chords-NPG-LITE-WiFi-ESP32C6.merged.bin",
 };
+// Window width from tauri.conf.json; the height is fitted to the content at runtime.
+const WINDOW_WIDTH = 900;
 const CHORDS_CHECKING_NOTICE = 'Checking for the latest Chords firmware...';
 const CHORDS_STILL_CHECKING_ERROR = 'Error: Still checking for the latest Chords firmware. Please try again in a moment.';
 
@@ -94,6 +97,33 @@ export default function Home() {
   const [flashFromUpload, setFlashFromUpload] = useState(false);
   const [isFirmwareExists, setIsFirmwareExists] = useState(false);
   const [isFlashed, setIsFlashed] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  // Size the window to the page instead of a fixed height. Title bars and font
+  // metrics differ per OS (macOS left the page a few px short and showed a
+  // scrollbar), so measure the real content and fit the window's inner size to
+  // it. Re-fits when the content grows or shrinks (e.g. custom firmwares added).
+  // Capped to the screen: if ever taller than that, the page scrolls normally.
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el || !('__TAURI_INTERNALS__' in window)) return;
+    const appWindow = getCurrentWindow();
+    let lastHeight = 0;
+    const fit = () => {
+      const height = Math.min(
+        Math.ceil(el.getBoundingClientRect().height),
+        window.screen.availHeight - 40,
+      );
+      if (height === lastHeight) return;
+      lastHeight = height;
+      appWindow.setSize(new LogicalSize(WINDOW_WIDTH, height)).catch(err => console.error('Window resize failed:', err));
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    fit();
+    return () => observer.disconnect();
+  }, []);
+
   // Poll for serial ports at regular intervals
   useEffect(() => {
     const pollInterval = setInterval(() => {
@@ -393,7 +423,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      <div className="max-w-4xl mx-auto p-3">
+      <div ref={contentRef} className="max-w-4xl mx-auto p-3">
         <header className="mb-4">
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Neuro PlayGround (NPG) Lite Firmware Flasher</h1>
           <p className="text-gray-600 dark:text-gray-400 mt-2">Select a firmware type to begin flashing your device</p>
