@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { core } from "@tauri-apps/api";
 import { listen } from "@tauri-apps/api/event";
-import { AlertCircle, CheckCircle, Cpu, Wifi, Bluetooth, Usb, ArrowRight, RefreshCw, X, Plus, Upload, Trash2, Download, Github, ChevronDown } from "lucide-react";
+import { AlertCircle, CheckCircle, Cpu, Wifi, Bluetooth, Usb, ArrowRight, RefreshCw, X, Plus, Upload, Trash2, Download, Github } from "lucide-react";
 type FirmwareFile = [string, string]; // [name, url]
 import Link from "next/link";
 import { open } from '@tauri-apps/plugin-shell';
@@ -467,7 +467,7 @@ export default function Home() {
             <span className="text-gray-900 dark:text-white text-sm pl-2">Visualise your bio-potential signals on</span>
 
             <button
-              onClick={() => handleClick("https://chords.upsidedownlabs.tech/npg-lite")}
+              onClick={() => handleClick("https://chords.upsidedownlabs.tech/stream")}
               className="flex items-center gap-2 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-sm transition-colors cursor-pointer "
             >
               Chords-Web (recommended)
@@ -682,13 +682,13 @@ export default function Home() {
                               setIsFlashed(false);
                             }}
                             value={selectedPort}
-                            className="border border-gray-300 dark:border-gray-600 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-black-900 dark:text-black appearance-none w-full pr-8"
+                            className="border border-gray-300 dark:border-gray-600 rounded-md pl-3 pr-8 py-2.5 focus:ring-blue-500 focus:border-blue-500 bg-[#f4f4f4] text-black appearance-none w-full"
                             disabled={isFlashing}
                           >
                             <option value="">-- Select Port --</option>
                             {ports.map((p) => <option key={p} value={p}>{p}</option>)}
                           </select>
-                          <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 dark:text-gray-300" />
+                          <svg aria-hidden="true" width="8" height="4" viewBox="0 0 8 4" className="pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2"><path d="M0 0h8L4 4z" fill="#2e3436" /></svg>
                         </div>
                         <button
                           onClick={refreshPorts}
@@ -832,13 +832,13 @@ export default function Home() {
                           setSelectedPort(e.target.value);
                           setIsFlashed(false);
                         }} value={selectedPort}
-                        className="border border-gray-300 dark:border-gray-600 rounded-l-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-black-900 dark:text-black appearance-none w-full pr-8"
+                        className="border border-gray-300 dark:border-gray-600 rounded-l-md pl-3 pr-8 py-2.5 focus:ring-blue-500 focus:border-blue-500 bg-[#f4f4f4] text-black appearance-none w-full"
                         disabled={isFlashing}
                       >
                         <option value="">-- Select Port --</option>
                         {ports.map((p) => <option key={p} value={p}>{p}</option>)}
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 dark:text-gray-300" />
+                      <svg aria-hidden="true" width="8" height="4" viewBox="0 0 8 4" className="pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2"><path d="M0 0h8L4 4z" fill="#2e3436" /></svg>
                     </div>
                     <button
                       onClick={refreshPorts}

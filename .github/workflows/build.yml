@@ -288,7 +288,7 @@ jobs:
 
   release:
     needs: [build, check-version-and-tag]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
