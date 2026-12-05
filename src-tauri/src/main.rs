@@ -647,7 +647,7 @@ async fn flash_firmware(app: tauri::AppHandle, portname: String, file: String, i
             // plugging in (the chip only reads BOOT at power-up), and esptool's output looks
             // the same in that case, so always tell the user how to recover.
             if combined.to_ascii_lowercase().contains("hard resetting") {
-                Ok("Firmware flashed and verified. The board has been restarted with the new firmware.\n\
+                Ok("Firmware flashed and verified. The board has been restarted with the new firmware. \
                     If it does not start (for example, because BOOT was held while plugging it in), \
                     unplug the board and plug it back in."
                     .to_string())
