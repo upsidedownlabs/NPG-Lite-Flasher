@@ -99,26 +99,49 @@ export default function Home() {
   const [isFlashed, setIsFlashed] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
 
-  // Size the window to the page instead of a fixed height. Title bars and font
-  // metrics differ per OS (macOS left the page a few px short and showed a
-  // scrollbar), so measure the real content and fit the window's inner size to
-  // it. Re-fits when the content grows or shrinks (e.g. custom firmwares added).
+  // Size the window to the page instead of a fixed height, so the whole UI is
+  // visible on every OS. We can't just request "content height": macOS counts
+  // its title bar differently (the page area came out ~28px short and
+  // scrolled). So compare the space the page really has (the viewport) with
+  // what it needs, and grow/shrink the window by the difference until they
+  // match. Re-runs when the content changes (e.g. custom firmwares added).
   // Capped to the screen: if ever taller than that, the page scrolls normally.
   useEffect(() => {
     const el = contentRef.current;
     if (!el || !('__TAURI_INTERNALS__' in window)) return;
     const appWindow = getCurrentWindow();
-    let lastHeight = 0;
-    const fit = () => {
-      const height = Math.min(
-        Math.ceil(el.getBoundingClientRect().height),
-        window.screen.availHeight - 40,
-      );
-      if (height === lastHeight) return;
-      lastHeight = height;
-      appWindow.setSize(new LogicalSize(WINDOW_WIDTH, height)).catch(err => console.error('Window resize failed:', err));
+    const viewportHeight = () => document.documentElement.clientHeight;
+    // Resolve once the webview has actually resized (or after a short timeout).
+    const viewportChange = (before: number) => new Promise<void>(resolve => {
+      const done = () => { clearTimeout(timer); window.removeEventListener('resize', onResize); resolve(); };
+      const onResize = () => { if (viewportHeight() !== before) done(); };
+      const timer = setTimeout(done, 500);
+      window.addEventListener('resize', onResize);
+    });
+    let running = false;
+    let again = false;
+    const fit = async () => {
+      if (running) { again = true; return; }
+      running = true;
+      try {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const needed = Math.min(Math.ceil(el.getBoundingClientRect().height), window.screen.availHeight - 80);
+          const before = viewportHeight();
+          const missing = needed - before;
+          if (missing === 0) break;
+          const scale = await appWindow.scaleFactor();
+          const inner = (await appWindow.innerSize()).toLogical(scale);
+          await appWindow.setSize(new LogicalSize(WINDOW_WIDTH, Math.round(inner.height + missing)));
+          await viewportChange(before);
+        }
+      } catch (err) {
+        console.error('Window resize failed:', err);
+      } finally {
+        running = false;
+        if (again) { again = false; fit(); }
+      }
     };
-    const observer = new ResizeObserver(fit);
+    const observer = new ResizeObserver(() => { fit(); });
     observer.observe(el);
     fit();
     return () => observer.disconnect();
