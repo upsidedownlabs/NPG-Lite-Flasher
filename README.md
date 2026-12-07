@@ -1,6 +1,16 @@
 ![NPG Lite Flasher](app.png)
 # NPG-Lite-Flasher
+
+[![Downloads](https://img.shields.io/github/downloads/upsidedownlabs/NPG-Lite-Flasher/total?label=downloads)](https://github.com/upsidedownlabs/NPG-Lite-Flasher/releases)
+[![Latest release](https://img.shields.io/github/downloads/upsidedownlabs/NPG-Lite-Flasher/latest/total?label=latest%20release)](https://github.com/upsidedownlabs/NPG-Lite-Flasher/releases/latest)
+
 Flashing app for NPG Lite. It flashes the same way as Arduino IDE, using esptool.
+
+## Downloads and traffic
+
+![Downloads and traffic](https://raw.githubusercontent.com/upsidedownlabs/NPG-Lite-Flasher/traffic-stats/traffic.svg)
+
+Updated daily by the [Traffic stats](.github/workflows/traffic.yml) workflow.
 
 ## Installation Instructions
 ### Windows  

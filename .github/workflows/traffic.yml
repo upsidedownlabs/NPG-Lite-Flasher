@@ -1,0 +1,60 @@
+name: Traffic stats
+
+# Daily: record repo traffic (kept by GitHub for only 14 days) and release
+# downloads, and redraw the stats card shown in the README. Results are
+# committed to the `traffic-stats` branch, so main gets no daily bot commits.
+on:
+  schedule:
+    - cron: '17 3 * * *' # every day, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: traffic-stats
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Check out the traffic-stats branch
+        run: |
+          if git ls-remote --exit-code --heads origin traffic-stats >/dev/null; then
+            git fetch --depth=1 origin traffic-stats
+            git worktree add --detach stats origin/traffic-stats
+          else
+            git worktree add --detach stats
+            git -C stats checkout --orphan traffic-stats
+            git -C stats rm -rfq .
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Collect stats and draw the card
+        env:
+          REPO: ${{ github.repository }}
+          # Fine-grained token with "Administration: read" on this repo:
+          # the traffic API is not available to the default GITHUB_TOKEN.
+          TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/traffic-stats.mjs stats
+
+      - name: Commit to traffic-stats
+        run: |
+          cd stats
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add traffic.json traffic.svg
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "Update traffic stats"
+          git push origin HEAD:traffic-stats
