@@ -3,10 +3,16 @@ name: Build and Release NPG Lite Flasher App
 on:
   push:
     branches:
-      - main
+      - '**'
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+# A new push cancels the older run on the same branch (frees macOS runner slots)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check-version-and-tag:
@@ -25,7 +31,9 @@ jobs:
         id: check_tag
         run: |
           version="${{ steps.get_version.outputs.version }}"
-          if git rev-parse "$version" >/dev/null 2>&1; then
+          # Ask the remote: the shallow checkout has no tags, so a local
+          # `git rev-parse` never finds an existing tag and the push fails.
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
             echo "Tag $version already exists."
             echo "tag_exists=true" >> "$GITHUB_OUTPUT"
           else
@@ -45,9 +53,13 @@ jobs:
   build:
     needs: check-version-and-tag
     runs-on: ${{ matrix.os }}
+    env:
+      HAS_APPLE_SIGNING: ${{ secrets.CERT_DEVELOPER_APP_BASE64 != '' }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        # macos-latest = Apple Silicon (M1/M2/M3), macos-15-intel = older Intel Macs
+        os: [macos-latest, macos-15-intel, windows-latest, ubuntu-22.04]
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -89,7 +101,7 @@ jobs:
         run: npm cache clean --force
 
       - name: Setup macOS Code Signing & Notarization
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         env:
           CERT_DEVELOPER_APP_BASE64: ${{ secrets.CERT_DEVELOPER_APP_BASE64 }}
           CERT_DEVELOPER_INSTALL_BASE64: ${{ secrets.CERT_DEVELOPER_INSTALL_BASE64 }}
@@ -133,51 +145,97 @@ jobs:
             --team-id "$TEAM_ID" \
             --password "$APPLE_PASSWORD"
 
-      - name: Build Tauri App
-        run: npx tauri build
+      - name: Download esptool
+        run: npm run fetch-esptool
 
-      - name: Extract .app from .dmg
+      - name: Build Tauri App
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # DMG creation (hdiutil) is flaky on GitHub macOS runners; retry up to 3 times
+            for i in 1 2 3; do
+              npx tauri build --verbose && exit 0
+              echo "DMG bundling failed (attempt $i), retrying..."
+              sudo pkill -9 XProtect || true
+              sleep 15
+            done
+            exit 1
+          else
+            npx tauri build
+          fi
+
+      - name: Check bundled esptool runs
+        if: runner.os == 'Linux'
+        run: src-tauri/binaries/npg-esptool-x86_64-unknown-linux-gnu version
+
+      - name: Check bundled esptool runs
+        if: runner.os == 'Windows'
+        shell: bash
+        run: src-tauri/binaries/npg-esptool-x86_64-pc-windows-msvc.exe version
+
+      # esptool for macOS is a PyInstaller program signed by Espressif (Team ID QWXF6GB4AV)
+      # with hardened runtime. At start it unpacks a Python library that carries Espressif's
+      # signature, so the esptool executable MUST keep Espressif's original signature,
+      # otherwise macOS refuses to load Python ("different Team IDs").
+      # So: copy the untouched esptool back into the .app and never re-sign it (no --deep).
+      - name: Prepare .app with Espressif-signed esptool
         if: runner.os == 'macOS'
         run: |
-          dmg_path=$(find src-tauri/target/release/bundle/dmg -name "*.dmg" | head -n 1)
-          echo "Mounting $dmg_path"
-          hdiutil attach "$dmg_path" -mountpoint /Volumes/MyApp
-          mkdir -p SignedApp
-          cp -R /Volumes/MyApp/*.app ./SignedApp
-          hdiutil detach /Volumes/MyApp
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          rm -rf SignedApp && mkdir -p SignedApp
+          cp -R src-tauri/target/release/bundle/macos/*.app SignedApp/
+          app=$(ls -d SignedApp/*.app)
+          cp "src-tauri/binaries/npg-esptool-$triple" "$app/Contents/MacOS/npg-esptool"
+          chmod +x "$app/Contents/MacOS/npg-esptool"
+          codesign -dv --verbose=2 "$app/Contents/MacOS/npg-esptool" 2>&1 | tee esptool-sig.txt
+          grep -q "TeamIdentifier=QWXF6GB4AV" esptool-sig.txt || { echo "esptool lost Espressif's signature"; exit 1; }
 
-      - name: Sign .app bundle
-        if: runner.os == 'macOS'
+      - name: Sign .app bundle (Developer ID)
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         env:
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
           security unlock-keychain -p "" build.keychain-db
           security list-keychains -d user -s build.keychain-db login.keychain-db
 
-          codesign --deep --force --verbose --options runtime \
+          # No --deep: keeps esptool's own Espressif signature intact
+          codesign --force --timestamp --verbose --options runtime \
             --sign "${MACOS_SIGN_IDENTITY}" \
             --keychain build.keychain-db \
             SignedApp/*.app
 
-          codesign --verify --deep --strict --verbose=2 SignedApp/*.app
+      - name: Sign .app bundle (ad-hoc, no Apple secrets)
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true'
+        run: |
+          # No --deep: keeps esptool's own Espressif signature intact
+          codesign --force --sign - SignedApp/*.app
 
-      - name: Verify SignedApp directory contents
+      - name: Verify app and esptool signatures
         if: runner.os == 'macOS'
         run: |
-          ls -l SignedApp
+          codesign --verify --strict --verbose=2 SignedApp/*.app
+          codesign -dv --verbose=2 SignedApp/*.app/Contents/MacOS/npg-esptool 2>&1 | tee esptool-sig.txt
+          grep -q "TeamIdentifier=QWXF6GB4AV" esptool-sig.txt || { echo "esptool was re-signed, it will fail on real Macs"; exit 1; }
+          SignedApp/*.app/Contents/MacOS/npg-esptool version
 
-      - name: Rebuild .dmg with signed .app and versioned name
+      - name: Build .dmg with versioned, per-arch name
         if: runner.os == 'macOS'
         run: |
           version="$(jq -r '.version' package.json)"
-          mkdir -p rebuilt-dmg
-          hdiutil create -volname "NPG-Lite-Flasher" \
-            -srcfolder SignedApp \
-            -ov -format UDZO \
-            "rebuilt-dmg/NPG-Lite-Flasher.${version}.dmg"
+          rm -rf rebuilt-dmg && mkdir -p rebuilt-dmg
+          for i in 1 2 3; do
+            hdiutil create -volname "NPG-Lite-Flasher" \
+              -srcfolder SignedApp \
+              -ov -format UDZO \
+              "rebuilt-dmg/NPG-Lite-Flasher.${version}-${{ runner.arch }}.dmg" && break
+            echo "hdiutil failed (attempt $i), retrying..."
+            sudo pkill -9 XProtect || true
+            sleep 10
+          done
+          ls -l rebuilt-dmg/*.dmg
 
       - name: Notarize macOS App
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APP_PASSWORD }}
@@ -190,7 +248,7 @@ jobs:
             --wait
 
       - name: Staple Notarization Ticket
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         run: |
           dmg_path=$(find rebuilt-dmg -name "*.dmg" | head -n 1)
           xcrun stapler staple "$dmg_path"
@@ -199,7 +257,7 @@ jobs:
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
         with:
-          name: tauri-app-macos
+          name: tauri-app-macos-${{ runner.arch }}
           path: rebuilt-dmg/*.dmg
 
       - name: Upload Artifact for Windows
@@ -223,8 +281,16 @@ jobs:
           name: tauri-app-linux-rpm
           path: src-tauri/target/release/bundle/rpm/*.rpm
 
+      - name: Upload Artifact for Linux (AppImage)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-app-linux-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
+
   release:
     needs: [build, check-version-and-tag]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -244,10 +310,11 @@ jobs:
             exit 1
           fi
 
-      - name: Download macOS Artifact
+      - name: Download macOS Artifacts (Apple Silicon + Intel)
         uses: actions/download-artifact@v4
         with:
-          name: tauri-app-macos
+          pattern: tauri-app-macos-*
+          merge-multiple: true
           path: src-tauri/target/release/bundle/dmg
 
       - name: Download Windows Artifact
