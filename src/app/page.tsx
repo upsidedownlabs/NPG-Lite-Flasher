@@ -1,9 +1,9 @@
 "use client"
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { core } from "@tauri-apps/api";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { AlertCircle, CheckCircle, Cpu, Wifi, Bluetooth, Usb, ArrowRight, RefreshCw, X, Plus, Upload, Trash2, Download, Github } from "lucide-react";
+import { AlertCircle, CheckCircle, Cpu, Wifi, Bluetooth, Usb, ArrowRight, RefreshCw, X, Plus, Upload, Trash2, Download, Github, Lightbulb } from "lucide-react";
 type FirmwareFile = [string, string]; // [name, url]
 import Link from "next/link";
 import { open } from '@tauri-apps/plugin-shell';
@@ -72,6 +72,18 @@ export default function Home() {
   // In-app replacement for window.confirm/alert: those are silently ignored by
   // the macOS webview (confirm() returns false), which broke deleting firmware.
   const [dialog, setDialog] = useState<{ message: string; onConfirm?: () => void } | null>(null);
+  // Every error is shown as a toast (bottom-right, auto-dismissed), never only
+  // logged: console.error also opens the Next.js dev overlay, which users
+  // should not see. Errors are logged with console.warn instead.
+  const [toasts, setToasts] = useState<{ id: number; title: string; message: string }[]>([]);
+  const toastId = useRef(0);
+  const dismissToast = (id: number) => setToasts(prev => prev.filter(t => t.id !== id));
+  const showError = (title: string, err?: unknown) => {
+    if (err !== undefined) console.warn(title, err);
+    const id = ++toastId.current;
+    setToasts(prev => [...prev, { id, title, message: err === undefined ? '' : String(err) }]);
+    setTimeout(() => dismissToast(id), 8000);
+  };
   const [output, setOutput] = useState('');
   const outputRef = useRef(output); // latest output, read by the async Chords check
   useEffect(() => {
@@ -82,6 +94,7 @@ export default function Home() {
   const [isFlashing, setIsFlashing] = useState(false);
   const [flashStage, setFlashStage] = useState(''); // live status from esptool, shown on the Flash button
   const [flashStatus, setFlashStatus] = useState(''); // 'success', 'error', or ''
+  const [nextStep, setNextStep] = useState(''); // what to do after a successful flash
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [customFirmwares, setCustomFirmwares] = useState<string[]>([]);
   const [showUploadDialog, setShowUploadDialog] = useState(false);
@@ -96,10 +109,16 @@ export default function Home() {
   const [chordsNotice, setChordsNotice] = useState(CHORDS_CHECKING_NOTICE);
   const [downloadingFirmware, setDownloadingFirmware] = useState<string | null>(null);
   const [downloadedFirmwares, setDownloadedFirmwares] = useState<string[]>([]);
-  const [flashFromUpload, setFlashFromUpload] = useState(false);
   const [isFirmwareExists, setIsFirmwareExists] = useState(false);
   const [isFlashed, setIsFlashed] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
+  // Height of the Custom Firmwares section while it shows the (tall) empty-state
+  // help. Kept as its minimum once firmware is added, so the page, and with it
+  // the auto-fitted window, does not shrink when the first firmware arrives.
+  const [customSectionMinHeight, setCustomSectionMinHeight] = useState(0);
+  const measureEmptyCustomSection = useCallback((node: HTMLDivElement | null) => {
+    if (node) setCustomSectionMinHeight(prev => Math.max(prev, node.offsetHeight));
+  }, []);
 
   // Size the window to the page instead of a fixed height, so the whole UI is
   // visible on every OS. The size we request isn't always the space the page
@@ -142,7 +161,7 @@ export default function Home() {
           offset = requested - viewportHeight();
         }
       } catch (err) {
-        console.error('Window resize failed:', err);
+        console.warn('Window resize failed:', err);
       } finally {
         running = false;
         if (again) { again = false; fit(); }
@@ -189,7 +208,7 @@ export default function Home() {
       setChordsSync(result);
       notice = describeChordsSync(result);
     } catch (err) {
-      console.error("Error syncing Chords firmware:", err);
+      console.warn("Error syncing Chords firmware:", err);
       setChordsSync({ online: false, latestTag: null, firmwares: [] });
       notice = `Could not prepare Chords firmware: ${String(err)}`;
     }
@@ -205,9 +224,9 @@ export default function Home() {
   const refreshPorts = async () => {
     setIsRefreshing(true);
     try {
-      core.invoke<string[]>("list_serial_ports").then(setPorts);
+      setPorts(await core.invoke<string[]>("list_serial_ports"));
     } catch (err) {
-      console.error("Error listing ports:", err);
+      showError("Could not list serial ports", err);
     } finally {
       setIsRefreshing(false);
     }
@@ -219,7 +238,7 @@ export default function Home() {
       setCustomFirmwares(firmwares);
       setDownloadedFirmwares(prev => prev.filter(fw => firmwares.includes(fw)));
     } catch (err) {
-      console.error("Error loading custom firmwares:", err);
+      showError("Could not load custom firmware", err);
     }
   };
 
@@ -231,9 +250,7 @@ export default function Home() {
       setGithubTag(release.tag);
       setShowGithubDialog(true);
     } catch (err) {
-      console.error("Error fetching GitHub releases:", err);
-      setOutput(`Error fetching releases: ${String(err)}`);
-      setFlashStatus('error');
+      showError("Could not fetch firmware from GitHub", err);
     } finally {
       setIsFetchingGithub(false);
     }
@@ -253,7 +270,7 @@ export default function Home() {
       setDownloadingFirmware(name);
       setOutput(`Downloading ${name}...`);
 
-      const downloadedName = await core.invoke<string>("download_and_save_firmware", {
+      await core.invoke<string>("download_and_save_firmware", {
         url,
         name,
         tag: githubTag
@@ -262,12 +279,10 @@ export default function Home() {
       await loadCustomFirmwares();
       setDownloadedFirmwares(prev => [...prev, name]);
       setShowGithubDialog(false);
-      handleFirmwareTypeChange(downloadedName);
-      setOutput(`Successfully downloaded ${name}`);
+      setOutput('');
     } catch (err) {
-      console.error("Error downloading firmware:", err);
-      setOutput(`Error downloading firmware: ${String(err)}`);
-      setFlashStatus('error');
+      showError(`Could not download ${name}`, err);
+      setOutput('');
     } finally {
       setDownloadingFirmware(null);
     }
@@ -287,8 +302,7 @@ export default function Home() {
     const firmwareToFlash = customFirmwareName || firmwareType;
     console.log(firmwareToFlash);
     if (!selectedPort) {
-      setOutput("Error: Please select a port first.");
-      setFlashStatus('error');
+      showError("Select a serial port first.");
       return;
     }
 
@@ -298,14 +312,12 @@ export default function Home() {
     const chordsFile = CHORDS_FILES[firmwareToFlash];
     if (chordsFile) {
       if (!chordsSync) {
-        setOutput(CHORDS_STILL_CHECKING_ERROR);
-        setFlashStatus('error');
+        showError(CHORDS_STILL_CHECKING_ERROR);
         return;
       }
       const status = chordsSync.firmwares.find(f => f.file === chordsFile);
       if (!status?.available) {
-        setOutput(`Error: Chords ${firmwareToFlash} firmware is not downloaded yet. Connect to the internet and restart the app.`);
-        setFlashStatus('error');
+        showError(`Chords ${firmwareToFlash} firmware is not downloaded yet. Connect to the internet and restart the app.`);
         return;
       }
       file = chordsFile;
@@ -317,6 +329,7 @@ export default function Home() {
     setIsFlashing(true);
     setFlashStatus('');
     setFlashStage('');
+    setNextStep('');
 
     // Notes shown above the flash result, e.g. that a project firmware was just updated.
     let notes = "";
@@ -339,17 +352,20 @@ export default function Home() {
     setOutput(`${notes}Flashing firmware, please wait...`);
 
     try {
-      const result = await core.invoke("flash_firmware", {
+      const result = await core.invoke<{ message: string; nextStep: string }>("flash_firmware", {
         portname: selectedPort,
         file: file,
         iscustom: isCustom
       });
-      setOutput(`${notes}Success: ${String(result)}`);
+      setOutput(`${notes}${result.message}`);
+      setNextStep(result.nextStep);
       setFlashStatus('success');
       setIsFlashed(true);
     } catch (err) {
-      console.error("Flash failed:", err);
-      setOutput(`${notes}Error: ${String(err)}`);
+      const details = String(err);
+      console.warn("Flash failed:", err);
+      showError("Flashing failed", details.split("\n")[0]);
+      setOutput(`${notes}${details}`);
       setFlashStatus('error');
       setIsFlashed(false);
     } finally {
@@ -360,7 +376,7 @@ export default function Home() {
 
   const handleFileUpload = async () => {
     if (!selectedFile || !newFirmwareName) {
-      setDialog({ message: "Please select a file and enter a name" });
+      showError("Select a file and enter a name.");
       return;
     }
     const arrayBuffer = await selectedFile.arrayBuffer();
@@ -378,9 +394,7 @@ export default function Home() {
       await loadCustomFirmwares();
       return firmwareName; // Return the firmware name
     } catch (err) {
-      console.error("Upload failed:", err);
-      setOutput(`Error: ${String(err)}`);
-      setFlashStatus('error');
+      showError("Could not add firmware", err);
       throw err;
     } finally {
       setIsUploading(false);
@@ -409,14 +423,20 @@ export default function Home() {
       await loadCustomFirmwares();
       setDownloadedFirmwares(prev => prev.filter(fw => fw !== filename));
     } catch (err) {
-      console.error("Error deleting firmware:", err);
-      setDialog({ message: `Failed to delete firmware: ${err}` });
+      showError(`Could not delete ${filename}`, err);
     }
   };
 
   const closePopover = () => {
     setShowPopover(false);
     setFirmwareType('');
+    setOutput('');
+    setFlashStatus('');
+    setIsFlashed(false);
+  };
+
+  const closeUploadDialog = () => {
+    setShowUploadDialog(false);
     setOutput('');
     setFlashStatus('');
   };
@@ -451,13 +471,41 @@ export default function Home() {
     return null;
   };
 
+  // Result of the last action. After a successful flash, the outcome and the
+  // next step (reset/unplug) are shown as two separate blocks so it is clear
+  // what is done and what the user still has to do.
+  const renderStatus = () => {
+    if (!output) return null;
+    const flashed = flashStatus === 'success' && isFlashed;
+    return (
+      <div className="mt-4 space-y-3">
+        <div className={`border rounded-md p-3 ${getStatusColor()} transition-colors duration-200`}>
+          <div className="flex items-start gap-2">
+            <span className="flex-shrink-0">{getStatusIcon()}</span>
+            <div className="flex-1 min-w-0 max-h-48 overflow-auto">
+              {flashed && <p className="text-sm font-semibold mb-1">Firmware flashed successfully</p>}
+              <p className="text-sm whitespace-pre-wrap break-words">{output}</p>
+            </div>
+          </div>
+        </div>
+        {flashed && nextStep && (
+          <div className="border rounded-md p-3 bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-100">
+            <div className="flex items-start gap-2">
+              <Lightbulb className="h-5 w-5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold mb-1">Next step</p>
+                <p className="text-sm">{nextStep}</p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
       <div ref={contentRef} className="max-w-4xl mx-auto p-3">
-        <header className="mb-4">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Neuro PlayGround (NPG) Lite Firmware Flasher</h1>
-          <p className="text-gray-600 dark:text-gray-400 mt-2">Select a firmware type to begin flashing your device</p>
-        </header>
 
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow-md border border-gray-200 dark:border-gray-700 p-6 ">
           <div className="flex justify-between items-center mb-4">
@@ -484,7 +532,6 @@ export default function Home() {
               <button
                 onClick={() => {
                   setShowUploadDialog(true);
-                  setFlashFromUpload(false);
                   setOutput("");
                   setNewFirmwareName("");
                   setSelectedFile(null);
@@ -541,6 +588,10 @@ export default function Home() {
             </button>
           </div>
 
+          <div
+            ref={customFirmwares.length === 0 ? measureEmptyCustomSection : undefined}
+            style={customSectionMinHeight ? { minHeight: customSectionMinHeight } : undefined}
+          >
           {customFirmwares.length > 0 ? (
             <>
               <div className="border-t border-gray-300 dark:border-gray-600 my-4"></div>
@@ -552,6 +603,7 @@ export default function Home() {
                 {customFirmwares.map((fw) => (
                   <div
                     key={fw}
+                    onClick={() => handleFirmwareTypeChange(fw)}
                     className={`border rounded-lg p-4 cursor-pointer transition-all duration-200 hover:shadow-md ${firmwareType === fw
                       ? 'border-blue-500 ring-2 ring-blue-200 dark:ring-blue-400/30 bg-blue-50 dark:bg-blue-900/20'
                       : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600'
@@ -560,7 +612,6 @@ export default function Home() {
                     <div className="flex justify-between items-center">
                       <div
                         className="flex items-center w-full min-w-0 text-gray-900 dark:text-white"
-                        onClick={() => handleFirmwareTypeChange(fw)}
                         title={fw.slice(0, -4)}
                       >
                         <Cpu className="mr-2 flex-shrink-0" />
@@ -634,10 +685,10 @@ export default function Home() {
                             rel="noopener noreferrer"
                             onClick={() => setShowUploadDialog(true)}
                           >
-                            <Plus size={16} className="inline" /> Add Custom
+                            <Plus size={16} className="inline" /> Add Custom Firmware
                           </a></span> button.
                           A popover will appear where you can upload your binary file from your system.
-                          Give it a custom name and click<span className="font-semibold text-green-600 dark:text-green-400">&quot;Upload Firmware&quot;</span>
+                          Give it a custom name and click<span className="font-semibold text-green-600 dark:text-green-400">&quot;Add Firmware&quot;</span>
                           to add it.
                         </p>
                       </div>
@@ -647,6 +698,7 @@ export default function Home() {
               </div>
             </>
           )}
+          </div>
         </div>
 
         {showUploadDialog && (
@@ -654,212 +706,99 @@ export default function Home() {
             <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-md w-full border border-gray-200 dark:border-gray-700">
               <div className="border-b border-gray-200 dark:border-gray-700 p-4 flex justify-between items-center">
                 <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-                  {flashFromUpload ? "Flash Custom Firmware" : "Upload Custom Firmware"}
+                  Add Custom Firmware
                 </h2>
                 <button
-                  onClick={() => {
-                    setShowUploadDialog(false);
-                    setOutput("");
-                    setFlashFromUpload(false);
-                    setIsFlashed(false);
-                  }}
+                  onClick={closeUploadDialog}
                   className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors cursor-pointer"
-                  disabled={isUploading || isFlashing}
+                  disabled={isUploading}
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
 
               <div className="p-6 text-gray-900 dark:text-white">
-                {!flashFromUpload ? (
-                  // Step 1: Upload form
-                  <>
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Firmware File (.bin)
-                      </label>
-                      <div className="flex items-center">
-                        <label className={`flex items-center px-4 py-2 border rounded-md cursor-pointer transition-colors ${isUploading
-                          ? 'bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-400 dark:text-gray-500 cursor-not-allowed'
-                          : 'bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-900 dark:text-white'
-                          }`}>
-                          <Upload className="h-5 w-5 mr-2" />
-                          {selectedFile ? selectedFile.name : "Choose File"}
-                          <input
-                            type="file"
-                            accept=".bin"
-                            onChange={(e) => !isUploading && handleFileChange(e.target.files?.[0] || null)}
-                            className="hidden"
-                            disabled={isUploading}
-                          />
-                        </label>
-                      </div>
-                    </div>
-
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Firmware Name
-                      </label>
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Firmware File (.bin)
+                  </label>
+                  <div className="flex items-center">
+                    <label className={`flex items-center px-4 py-2 border rounded-md cursor-pointer transition-colors ${isUploading
+                      ? 'bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-400 dark:text-gray-500 cursor-not-allowed'
+                      : 'bg-gray-100 dark:bg-gray-700 border-gray-300 dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-900 dark:text-white'
+                      }`}>
+                      <Upload className="h-5 w-5 mr-2" />
+                      {selectedFile ? selectedFile.name : "Choose File"}
                       <input
-                        type="text"
-                        value={newFirmwareName}
-                        onChange={(e) => setNewFirmwareName(e.target.value)}
-                        placeholder="e.g., MyCustomFirmware"
-                        className="w-full border border-gray-300 dark:border-gray-600 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
+                        type="file"
+                        accept=".bin"
+                        onChange={(e) => !isUploading && handleFileChange(e.target.files?.[0] || null)}
+                        className="hidden"
                         disabled={isUploading}
                       />
-                    </div>
-                    {isFirmwareExists && (
-                      <div className="my-2 p-2 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
-                        <div className="flex items-center space-x-2">
-                          <p className="pl-2 text-red-800 dark:text-red-200 text-sm">
-                            A firmware with this name already exists. Adding it again will overwrite the existing firmware.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  // Step 2: Flash options
-                  <>
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Selected Firmware
-                      </label>
-                      <div className="p-3 bg-gray-50 dark:bg-gray-700 rounded-md border border-gray-200 dark:border-gray-600">
-                        <div className="flex items-center">
-                          <Cpu className="h-5 w-5 mr-2 text-blue-500 dark:text-blue-400" />
-                          <span className="font-medium">{newFirmwareName}</span>
-                        </div>
-                      </div>
-                    </div>
+                    </label>
+                  </div>
+                </div>
 
-                    <div className="mb-4">
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                        Select Serial Port
-                      </label>
-                      <div className="flex">
-                        <div className="relative flex-grow">
-                          <select
-                            onChange={e => {
-                              setSelectedPort(e.target.value);
-                              setIsFlashed(false);
-                            }}
-                            value={selectedPort}
-                            className="border border-gray-300 dark:border-gray-600 rounded-md pl-3 pr-8 py-2.5 focus:ring-blue-500 focus:border-blue-500 bg-[#f4f4f4] text-black appearance-none w-full"
-                            disabled={isFlashing}
-                          >
-                            <option value="">-- Select Port --</option>
-                            {ports.map((p) => <option key={p} value={p}>{p}</option>)}
-                          </select>
-                          <svg aria-hidden="true" width="8" height="4" viewBox="0 0 8 4" className="pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2"><path d="M0 0h8L4 4z" fill="#2e3436" /></svg>
-                        </div>
-                        <button
-                          onClick={refreshPorts}
-                          className="bg-gray-100 dark:bg-gray-700 border border-l-0 border-gray-300 dark:border-gray-600 rounded-r-md px-3 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-                          disabled={isFlashing || isRefreshing}
-                        >
-                          <RefreshCw className={`h-5 w-5 text-gray-600 dark:text-gray-400 ${isRefreshing ? 'animate-spin' : ''}`} />
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {output && (
-                  <div className={`border rounded-md p-3 mt-4 ${getStatusColor()} transition-colors duration-200`}>
-                    <div className="flex items-start gap-2">
-                      {getStatusIcon()}
-                      <pre className="text-sm whitespace-pre-wrap break-words font-mono flex-1 min-w-0 max-h-48 overflow-auto">
-                        {output}
-                      </pre>
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                    Firmware Name
+                  </label>
+                  <input
+                    type="text"
+                    value={newFirmwareName}
+                    onChange={(e) => setNewFirmwareName(e.target.value)}
+                    placeholder="e.g., MyCustomFirmware"
+                    className="w-full border border-gray-300 dark:border-gray-600 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400"
+                    disabled={isUploading}
+                  />
+                </div>
+                {isFirmwareExists && (
+                  <div className="my-2 p-2 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
+                    <div className="flex items-center space-x-2">
+                      <p className="pl-2 text-red-800 dark:text-red-200 text-sm">
+                        A firmware with this name already exists. Adding it again will overwrite the existing firmware.
+                      </p>
                     </div>
                   </div>
                 )}
 
-                <div className="flex justify-end mt-6">
-                  {!flashFromUpload ? (
-                    // Step 1 buttons
-                    <div className="flex space-x-3">
-                      <button
-                        onClick={() => {
-                          setShowUploadDialog(false);
-                          setOutput("");
-                        }}
-                        className="px-4 py-2 border cursor-pointer border-gray-300 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-                        disabled={isUploading}
-                      >
-                        Cancel
-                      </button>
+                {renderStatus()}
 
-                      <button
-                        onClick={async () => {
-                          try {
-                            await handleFileUpload();
-                            setFlashFromUpload(true);
-                          } catch (err) {
-                            console.warn(err);
-                          }
-                        }}
-                        disabled={isUploading || !selectedFile || !newFirmwareName}
-                        className={`px-4 py-2 rounded-md flex items-center transition-colors ${!selectedFile || !newFirmwareName
-                          ? 'bg-gray-400 cursor-not-allowed'
-                          : 'bg-blue-600 hover:bg-blue-700 cursor-pointer'
-                          } text-white`}
-                      >
-                        {isUploading ? (
-                          <>
-                            <RefreshCw className="animate-spin h-4 w-4 mr-2" />
-                            Adding...
-                          </>
-                        ) : (
-                          'Add & Continue to Flash'
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    // Step 2 buttons
-                    <div className="flex space-x-3">
-                      <button
-                        onClick={() => {
-                          setShowUploadDialog(false);
-                          setOutput("");
-                        }}
-                        className="px-4 py-2 border cursor-pointer border-gray-300 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-                        disabled={isUploading}
-                      >
-                        Exit
-                      </button>
+                <div className="flex justify-end mt-6 space-x-3">
+                  <button
+                    onClick={closeUploadDialog}
+                    className="px-4 py-2 border cursor-pointer border-gray-300 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                    disabled={isUploading}
+                  >
+                    Cancel
+                  </button>
 
-                      <button
-                        onClick={async () => {
-                          try {
-                            await handleFlash(`${newFirmwareName}.bin`);
-                          } catch (err) {
-                            console.warn(err);
-                          }
-                        }}
-                        disabled={isFlashing || isFlashed || !selectedPort}
-                        className={`w-44 px-4 py-2 rounded-md flex items-center justify-center whitespace-nowrap tabular-nums transition-colors ${!selectedPort || isFlashing
-                            ? 'bg-gray-400 cursor-not-allowed'
-                            : isFlashed
-                              ? 'bg-green-600 cursor-not-allowed'
-                              : 'bg-green-600 hover:bg-green-700 cursor-pointer'
-                          } text-white`}
-                      >
-                        {isFlashing ? (
-                          <>
-                            <RefreshCw className="animate-spin h-4 w-4 mr-2" />
-                            {flashStage || 'Flashing...'}
-                          </>
-                        ) : isFlashed ? (
-                          'Flashed'
-                        ) : (
-                          'Flash Firmware'
-                        )}
-                      </button>
-                    </div>
-                  )}
+                  <button
+                    onClick={async () => {
+                      try {
+                        await handleFileUpload();
+                        // Just add it to the list; the user flashes it from there.
+                        closeUploadDialog();
+                      } catch {
+                        // Already shown as a toast by handleFileUpload.
+                      }
+                    }}
+                    disabled={isUploading || !selectedFile || !newFirmwareName}
+                    className={`px-4 py-2 rounded-md flex items-center transition-colors ${isUploading || !selectedFile || !newFirmwareName
+                      ? 'bg-gray-400 cursor-not-allowed'
+                      : 'bg-blue-600 hover:bg-blue-700 cursor-pointer'
+                      } text-white`}
+                  >
+                    {isUploading ? (
+                      <>
+                        <RefreshCw className="animate-spin h-4 w-4 mr-2" />
+                        Adding...
+                      </>
+                    ) : (
+                      'Add Firmware'
+                    )}
+                  </button>
                 </div>
               </div>
             </div>
@@ -914,55 +853,45 @@ export default function Home() {
                   </div>
                 </div>
 
-                {output && (
-                  <div className={`border rounded-md p-3 mt-4 ${getStatusColor()} transition-colors duration-200`}>
-                    <div className="flex items-start gap-2">
-                      {getStatusIcon()}
-                      <pre className="text-sm whitespace-pre-wrap break-words font-mono flex-1 min-w-0 max-h-48 overflow-auto">
-                        {output}
-                      </pre>
-                    </div>
-                  </div>
-                )}
+                {renderStatus()}
 
                 <div className="flex justify-end space-x-3 mt-6">
-                  <button
-                    onClick={closePopover}
-                    className="px-4 py-2 border cursor-pointer border-gray-300 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-                    disabled={isFlashing}
-                  >
-                    Cancel
-                  </button>
+                  {isFlashed ? (
+                    // Flashing is finished: nothing left to cancel, just close.
+                    <button onClick={closePopover} className="w-44 px-4 py-2 rounded-md flex items-center justify-center whitespace-nowrap bg-blue-600 hover:bg-blue-700 text-white cursor-pointer transition-colors">
+                      Done
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        onClick={closePopover}
+                        className="px-4 py-2 border cursor-pointer border-gray-300 dark:border-gray-600 rounded-md text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                        disabled={isFlashing}
+                      >
+                        Cancel
+                      </button>
 
-                  <button
-                    onClick={async () => {
-                      try {
-                        await handleFlash();
-                        // Only close if successful (handleFileUpload will throw on error)
-                        setShowUploadDialog(false);
-                      } catch (err) {
-                        console.warn(err);
-                      }
-                    }}
-                    disabled={isFlashing || isFlashed}
-                    className={`w-44 px-4 py-2 rounded-md flex items-center justify-center whitespace-nowrap tabular-nums transition-colors ${!selectedPort || isFlashing
-                        ? 'bg-gray-400 cursor-not-allowed'
-                        : isFlashed
-                          ? 'bg-green-600 cursor-not-allowed'
-                          : 'bg-green-600 hover:bg-green-700 cursor-pointer'
-                      } text-white`}
-                  >
-                    {isFlashing ? (
-                      <>
-                        <RefreshCw className="animate-spin h-4 w-4 mr-2" />
-                        {flashStage || 'Flashing...'}
-                      </>
-                    ) : isFlashed ? (
-                      'Flashed'
-                    ) : (
-                      'Flash Firmware'
-                    )}
-                  </button>
+                      <button
+                        onClick={() => handleFlash()}
+                        disabled={isFlashing}
+                        className={`w-44 px-4 py-2 rounded-md flex items-center justify-center whitespace-nowrap tabular-nums transition-colors ${!selectedPort || isFlashing
+                            ? 'bg-gray-400 cursor-not-allowed'
+                            : 'bg-green-600 hover:bg-green-700 cursor-pointer'
+                          } text-white`}
+                      >
+                        {isFlashing ? (
+                          <>
+                            <RefreshCw className="animate-spin h-4 w-4 mr-2" />
+                            {flashStage || 'Flashing...'}
+                          </>
+                        ) : flashStatus === 'error' ? (
+                          'Try Again'
+                        ) : (
+                          'Flash Firmware'
+                        )}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -1036,6 +965,27 @@ export default function Home() {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {toasts.length > 0 && (
+          <div className="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 w-full max-w-sm" role="alert" aria-live="assertive">
+            {toasts.map(t => (
+              <div key={t.id} className="flex items-start gap-2 p-3 rounded-md shadow-lg border bg-red-50 dark:bg-red-900 border-red-200 dark:border-red-800 text-red-800 dark:text-red-50">
+                <AlertCircle className="h-5 w-5 flex-shrink-0 text-red-500 dark:text-red-300" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold">{t.title}</p>
+                  {t.message && <p className="text-sm mt-1 break-words">{t.message}</p>}
+                </div>
+                <button
+                  onClick={() => dismissToast(t.id)}
+                  className="flex-shrink-0 cursor-pointer text-red-500 hover:text-red-700 dark:text-red-300 dark:hover:text-white transition-colors"
+                  aria-label="Dismiss"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 

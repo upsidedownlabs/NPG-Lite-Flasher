@@ -565,8 +565,17 @@ fn esptool_command(app: &tauri::AppHandle) -> Result<tauri_plugin_shell::process
     ))
 }
 
+/// Result of a successful flash: what was done, and what the user should do next.
+/// Kept separate so the UI can show them as two distinct blocks.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FlashResult {
+    message: String,
+    next_step: String,
+}
+
 #[tauri::command]
-async fn flash_firmware(app: tauri::AppHandle, portname: String, file: String, iscustom: bool) -> Result<String, String> {
+async fn flash_firmware(app: tauri::AppHandle, portname: String, file: String, iscustom: bool) -> Result<FlashResult, String> {
     if !is_plain_file_name(&file) {
         return Err(format!("Invalid firmware name: {}", file));
     }
@@ -647,12 +656,20 @@ async fn flash_firmware(app: tauri::AppHandle, portname: String, file: String, i
             // plugging in (the chip only reads BOOT at power-up), and esptool's output looks
             // the same in that case, so always tell the user how to recover.
             if combined.to_ascii_lowercase().contains("hard resetting") {
-                Ok("Firmware flashed and verified. The board has been restarted with the new firmware. \
-                    If it does not start (for example, because BOOT was held while plugging it in), \
-                    unplug the board and plug it back in."
-                    .to_string())
+                Ok(FlashResult {
+                    message: "The firmware was written and verified, and the board has been restarted with it."
+                        .to_string(),
+                    next_step: "If the board does not start, press its RESET button or unplug it and plug it \
+                                back in. This is needed when BOOT was held while plugging it in."
+                        .to_string(),
+                })
             } else {
-                Ok("Firmware flashed and verified. Unplug and replug the board to start it.".to_string())
+                Ok(FlashResult {
+                    message: "The firmware was written and verified.".to_string(),
+                    next_step: "Press the board's RESET button or unplug it and plug it back in to start the \
+                                new firmware."
+                        .to_string(),
+                })
             }
         }
         Some(0) => Err(
