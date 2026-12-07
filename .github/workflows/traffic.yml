@@ -5,7 +5,7 @@ name: Traffic stats
 # committed to the `traffic-stats` branch, so main gets no daily bot commits.
 on:
   schedule:
-    - cron: '17 3 * * *' # every day, 03:17 UTC
+    - cron: '30 11 * * *' # every day, 11:30 UTC = 5:00 pm IST
   workflow_dispatch:
 
 permissions:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    steps:
+    steps: 
       - name: Checkout Code
         uses: actions/checkout@v4
 
