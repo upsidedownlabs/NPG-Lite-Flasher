@@ -37,12 +37,21 @@ jobs:
         with:
           node-version: 20
 
+      # The traffic API is not available to the default GITHUB_TOKEN, so get a
+      # short-lived token from the org's GitHub App, which has
+      # "Administration: read" on this repo. Setup: variable
+      # TRAFFIC_APP_ID and secret TRAFFIC_APP_PRIVATE_KEY.
+      - name: Get a token from the Traffic Stats app
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.TRAFFIC_APP_ID }}
+          private-key: ${{ secrets.TRAFFIC_APP_PRIVATE_KEY }}
+
       - name: Collect stats and draw the card
         env:
           REPO: ${{ github.repository }}
-          # Fine-grained token with "Administration: read" on this repo:
-          # the traffic API is not available to the default GITHUB_TOKEN.
-          TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+          TRAFFIC_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/traffic-stats.mjs stats
 
