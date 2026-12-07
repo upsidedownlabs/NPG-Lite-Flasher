@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - '**'
-      - '!traffic-stats' # stats data only, see traffic.yml
   workflow_dispatch:
 
 permissions:
