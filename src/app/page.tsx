@@ -74,7 +74,9 @@ export default function Home() {
   const [dialog, setDialog] = useState<{ message: string; onConfirm?: () => void } | null>(null);
   const [output, setOutput] = useState('');
   const outputRef = useRef(output); // latest output, read by the async Chords check
-  outputRef.current = output;
+  useEffect(() => {
+    outputRef.current = output;
+  }, [output]);
   const [firmwareType, setFirmwareType] = useState('');
   const [showPopover, setShowPopover] = useState(false);
   const [isFlashing, setIsFlashing] = useState(false);
