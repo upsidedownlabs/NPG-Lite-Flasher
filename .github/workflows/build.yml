@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - '**'
+      - '!traffic-stats' # stats data only, see traffic.yml
   workflow_dispatch:
 
 permissions:
@@ -31,7 +32,9 @@ jobs:
         id: check_tag
         run: |
           version="${{ steps.get_version.outputs.version }}"
-          if git rev-parse "$version" >/dev/null 2>&1; then
+          # Ask the remote: the shallow checkout has no tags, so a local
+          # `git rev-parse` never finds an existing tag and the push fails.
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
             echo "Tag $version already exists."
             echo "tag_exists=true" >> "$GITHUB_OUTPUT"
           else
